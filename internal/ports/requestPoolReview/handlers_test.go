@@ -1,460 +1,141 @@
-package requestpoolreview
+package requestpoolreview_test
 
 import (
 	"avito_task/internal/domain"
-	mockreview "avito_task/internal/ports/requestpoolreview/mocks"
-	"avito_task/pkg/e"
-	"bytes"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
+	requestpoolreview "avito_task/internal/ports/requestPoolReview"
+	mock_requestpoolreview "avito_task/internal/ports/requestPoolReview/mocks"
 
 	"log/slog"
+	"os"
+
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
 	"github.com/google/uuid"
 )
 
-// helper для логгера, чтобы не засорять вывод
-func newTestLogger() *slog.Logger {
-	var buf bytes.Buffer
-	return slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+func setupReviewTest(t *testing.T) (*requestpoolreview.Handler, *mock_requestpoolreview.MockPRReviewerLister, *mock_requestpoolreview.MockPRReviewerModifier, *mock_requestpoolreview.MockPRReviewerReassigner) {
+	ctrl := gomock.NewController(t)
+	lister := mock_requestpoolreview.NewMockPRReviewerLister(ctrl)
+	modifier := mock_requestpoolreview.NewMockPRReviewerModifier(ctrl)
+	reassigner := mock_requestpoolreview.NewMockPRReviewerReassigner(ctrl)
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	h := requestpoolreview.NewHandler(logger, lister, modifier, reassigner)
+	return h, lister, modifier, reassigner
 }
 
-// ========== ListReviewers ==========
-
-func TestHandler_ListReviewers_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers", h.ListReviewers)
-
+func TestListByPR_Success(t *testing.T) {
+	h, mockLister, _, _ := setupReviewTest(t)
 	prID := uuid.New()
-	items := []*domain.PRReviewer{
-		{ID: uuid.New(), ReviewerID: uuid.New()},
-	}
+	expectedReviewers := []string{"user1", "user2"}
 
-	mockSvc.
-		EXPECT().
+	mockLister.EXPECT().
 		ListByPR(gomock.Any(), prID).
-		Return(items, nil).
-		Times(1)
+		Return(expectedReviewers, nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/reviewers", h.ListByPR)
 
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+prID.String()+"/reviewers", nil)
+	req := httptest.NewRequest(http.MethodGet, "/reviewers?pull_request_id="+prID.String(), nil)
+	req.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+		t.Fatalf("Expected %d got %d", http.StatusOK, w.Code)
 	}
 }
 
-func TestHandler_ListReviewers_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers", h.ListReviewers)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/not-uuid/reviewers", nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_ListReviewers_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers", h.ListReviewers)
-
+func TestAddReviewer_Success(t *testing.T) {
+	h, _, mockModifier, _ := setupReviewTest(t)
 	prID := uuid.New()
+	reviewerID := uuid.New()
 
-	mockSvc.
-		EXPECT().
-		ListByPR(gomock.Any(), prID).
-		Return(nil, e.ErrNotFound).
-		Times(1)
+	mockModifier.EXPECT().
+		Add(gomock.Any(), prID, reviewerID).
+		Return(nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/reviewers/:id/add", h.AddReviewer)
 
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+prID.String()+"/reviewers", nil)
+	req := httptest.NewRequest(http.MethodPost, "/reviewers/"+prID.String()+"/add", strings.NewReader(`{"reviewer_id":"`+reviewerID.String()+`"}`))
+	req.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("Expected %d but got %d; body: %s", http.StatusNoContent, w.Code, w.Body.String())
 	}
 }
 
-// ========== CountReviewers ==========
-
-func TestHandler_CountReviewers_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers/count", h.CountReviewers)
-
+func TestRemoveReviewer_Success(t *testing.T) {
+	h, _, mockModifier, _ := setupReviewTest(t)
 	prID := uuid.New()
+	reviewerID := uuid.New()
 
-	mockSvc.
-		EXPECT().
-		CountByPR(gomock.Any(), prID).
-		Return(2, nil).
-		Times(1)
+	mockModifier.EXPECT().
+		Remove(gomock.Any(), prID, reviewerID).
+		Return(nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/reviewers/:id/remove/:reviewer_id", h.RemoveReviewer)
 
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+prID.String()+"/reviewers/count", nil)
+	url := "/reviewers/" + prID.String() + "/remove/" + reviewerID.String()
+	req := httptest.NewRequest(http.MethodPost, url, nil)
+	req.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("Expected %d, got %d", http.StatusNoContent, w.Code)
+	}
+}
+
+func TestReassignReviewer_Success(t *testing.T) {
+	h, _, _, mockReassigner := setupReviewTest(t)
+	prID := uuid.New()
+	oldUserID := uuid.New()
+	newUserID := uuid.New()
+
+	expectedPR := domain.PullRequest{
+		PullRequestId:     prID.String(),
+		PullRequestName:   "pr-name",
+		AuthorId:          "author-id",
+		AssignedReviewers: []string{newUserID.String()},
+		Status:            domain.PullRequestStatusOPEN,
+		CreatedAt:         ptrTime(time.Now()),
+	}
+
+	mockReassigner.EXPECT().
+		Reassign(gomock.Any(), prID, oldUserID).
+		Return(expectedPR, newUserID, nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/reviewers/reassign", h.ReassignReviewer)
+
+	reqBody := `{"pull_request_id":"` + prID.String() + `", "old_user_id":"` + oldUserID.String() + `"}`
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/reviewers/reassign", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+
+	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+		t.Fatalf("Expected http.StatusOK, got %d", w.Code)
 	}
 }
 
-func TestHandler_CountReviewers_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers/count", h.CountReviewers)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/not-uuid/reviewers/count", nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_CountReviewers_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id/reviewers/count", h.CountReviewers)
-
-	prID := uuid.New()
-
-	mockSvc.
-		EXPECT().
-		CountByPR(gomock.Any(), prID).
-		Return(0, e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+prID.String()+"/reviewers/count", nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
-
-// ========== AddReviewer ==========
-
-func TestHandler_AddReviewer_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/reviewers", h.AddReviewer)
-
-	prID := uuid.New()
-	reviewerID := uuid.New()
-
-	body := map[string]any{
-		"reviewer_id": reviewerID.String(),
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	mockSvc.
-		EXPECT().
-		Add(gomock.Any(), prID, reviewerID).
-		Return(nil).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+prID.String()+"/reviewers", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNoContent, w.Body.String())
-	}
-}
-
-func TestHandler_AddReviewer_InvalidPRID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/reviewers", h.AddReviewer)
-
-	body := []byte(`{"reviewer_id":"` + uuid.New().String() + `"}`)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/not-uuid/reviewers", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_AddReviewer_BadJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/reviewers", h.AddReviewer)
-
-	prID := uuid.New()
-	body := []byte(`{"reviewer_id":123}`) // неправильный тип
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+prID.String()+"/reviewers", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_AddReviewer_InvalidReviewerID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/reviewers", h.AddReviewer)
-
-	prID := uuid.New()
-	body := []byte(`{"reviewer_id":"not-uuid"}`)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+prID.String()+"/reviewers", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_AddReviewer_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/reviewers", h.AddReviewer)
-
-	prID := uuid.New()
-	reviewerID := uuid.New()
-
-	body := map[string]any{
-		"reviewer_id": reviewerID.String(),
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	mockSvc.
-		EXPECT().
-		Add(gomock.Any(), prID, reviewerID).
-		Return(e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+prID.String()+"/reviewers", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
-
-// ========== RemoveReviewer ==========
-
-func TestHandler_RemoveReviewer_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.DELETE("/prs/:id/reviewers/:reviewer_id", h.RemoveReviewer)
-
-	prID := uuid.New()
-	reviewerID := uuid.New()
-
-	mockSvc.
-		EXPECT().
-		Remove(gomock.Any(), prID, reviewerID).
-		Return(nil).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodDelete, "/prs/"+prID.String()+"/reviewers/"+reviewerID.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNoContent, w.Body.String())
-	}
-}
-
-func TestHandler_RemoveReviewer_InvalidPRID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.DELETE("/prs/:id/reviewers/:reviewer_id", h.RemoveReviewer)
-
-	reviewerID := uuid.New()
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodDelete, "/prs/not-uuid/reviewers/"+reviewerID.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_RemoveReviewer_InvalidReviewerID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.DELETE("/prs/:id/reviewers/:reviewer_id", h.RemoveReviewer)
-
-	prID := uuid.New()
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodDelete, "/prs/"+prID.String()+"/reviewers/not-uuid", nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_RemoveReviewer_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockreview.NewMockPRReviewerHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.DELETE("/prs/:id/reviewers/:reviewer_id", h.RemoveReviewer)
-
-	prID := uuid.New()
-	reviewerID := uuid.New()
-
-	mockSvc.
-		EXPECT().
-		Remove(gomock.Any(), prID, reviewerID).
-		Return(e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodDelete, "/prs/"+prID.String()+"/reviewers/"+reviewerID.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
+func ptrTime(t time.Time) *time.Time { return &t }

@@ -9,7 +9,13 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const isJson = res.headers.get("content-type")?.includes("application/json");
   const data = isJson ? await res.json() : undefined;
   if (!res.ok) {
-    const msg = (data && (data.error || data.message)) || `${res.status}`;
+    const d: any = data;
+    const msg =
+      d?.error?.message ||
+      d?.error?.code ||
+      d?.message ||
+      d?.error ||
+      `${res.status}`;
     throw new Error(msg);
   }
   return data as T;
@@ -17,37 +23,146 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type UUID = string;
 
-export interface Team { id: UUID; name: string; created_at: string }
-export interface User { id: UUID; name: string; is_active: boolean; team_id: UUID; created_at: string; updated_at: string }
-export interface PullRequest { id: UUID; title: string; author_id: UUID; status: string; need_more_reviewers: boolean; created_at: string; updated_at: string }
-export interface PRReviewer { pr_id: UUID; reviewer_id: UUID }
+// OpenAPI DTO
+
+export interface TeamMember {
+  user_id: UUID;
+  username: string;
+  is_active: boolean;
+}
+
+export interface Team {
+  team_name: string;
+  members: TeamMember[];
+}
+
+export interface User {
+  user_id: UUID;
+  username: string;
+  team_name: string;
+  is_active: boolean;
+}
+
+export interface PullRequest {
+  pull_request_id: UUID;
+  pull_request_name: string;
+  author_id: UUID;
+  status: string; // OPEN | MERGED
+  assigned_reviewers: UUID[];
+  createdAt: string;
+  mergedAt?: string;
+}
+
+export interface PullRequestShort {
+  pull_request_id: UUID;
+  pull_request_name: string;
+  author_id: UUID;
+  status: string;
+}
+
+export interface PullRequestResponse {
+  pr: PullRequest;
+}
+
+export interface ReassignResponse {
+  pr: PullRequest;
+  replaced_by: UUID;
+}
+
+export interface TeamResponse {
+  team: Team;
+}
+
+export interface SetIsActiveResponse {
+  user: User;
+}
+
+export interface GetReviewResponse {
+  user_id: UUID;
+  pull_requests: PullRequestShort[];
+}
+
+// доменная форма юзера из legacy-ручек /users/
+interface LegacyUser {
+  id: UUID;
+  name: string;
+  is_active: boolean;
+  team_id: UUID;
+  created_at: string;
+  updated_at: string;
+}
 
 export const api = {
-  // PRs
-  createPR: (title: string, author_id: UUID) =>
-    http<PullRequest>("/prs/", { method: "POST", body: JSON.stringify({ title, author_id }) }),
-  getPR: (id: UUID) => http<PullRequest>(`/prs/${id}`),
-  updatePR: (id: UUID, patch: { title?: string; need_more_reviewers?: boolean }) =>
-    http<PullRequest>(`/prs/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
-  mergePR: (id: UUID) => http<PullRequest>(`/prs/${id}/merge`, { method: "POST" }),
+  // PRs (OpenAPI: /pullRequest/*)
 
-  // Reviewers
-  listReviewers: (id: UUID) => http<PRReviewer[]>(`/prs/${id}/reviewers`),
-  countReviewers: (id: UUID) => http<{ count: number }>(`/prs/${id}/reviewers/count`),
-  addReviewer: (id: UUID, reviewer_id: UUID) =>
-    http<void>(`/prs/${id}/reviewers`, { method: "POST", body: JSON.stringify({ reviewer_id }) }),
-  removeReviewer: (id: UUID, reviewer_id: UUID) =>
-    http<void>(`/prs/${id}/reviewers/${reviewer_id}`, { method: "DELETE" }),
+  createPR: (title: string, author_id: UUID) => {
+    const pull_request_id = crypto.randomUUID();
+    return http<PullRequestResponse>("/pullRequest/create", {
+      method: "POST",
+      body: JSON.stringify({
+        pull_request_id,
+        pull_request_name: title,
+        author_id,
+      }),
+    }).then((r) => r.pr);
+  },
 
-  // Teams
-  createTeam: (name: string) =>
-    http<Team>("/teams/", { method: "POST", body: JSON.stringify({ name }) }),
-  getTeam: (id: UUID) => http<Team>(`/teams/${id}`),
-  getTeamByName: (name: string) => http<Team>(`/teams/by-name?name=${encodeURIComponent(name)}`),
-  listActiveUsersByTeam: (id: UUID) => http<User[]>(`/teams/${id}/users/active`),
+  mergePR: (pull_request_id: UUID) =>
+    http<PullRequestResponse>("/pullRequest/merge", {
+      method: "POST",
+      body: JSON.stringify({ pull_request_id }),
+    }).then((r) => r.pr),
 
-  // Users
+  reassignPR: (pull_request_id: UUID, old_user_id: UUID) =>
+    http<ReassignResponse>("/pullRequest/reassign", {
+      method: "POST",
+      body: JSON.stringify({ pull_request_id, old_user_id }),
+    }),
+
+  // Teams (OpenAPI: /team/*)
+
+  createTeam: (team_name: string, members: TeamMember[] = []) =>
+    http<TeamResponse>("/team/add", {
+      method: "POST",
+      body: JSON.stringify({ team_name, members }),
+    }).then((r) => r.team),
+
+  getTeamByName: (team_name: string) =>
+    http<Team>(`/team/get?team_name=${encodeURIComponent(team_name)}`),
+
+  // Users (OpenAPI + legacy: /users/*)
+
+  // legacy: создание пользователя для dev/pr-dashboard
   createUser: (name: string, team_id: UUID, is_active = true) =>
-    http<User>("/users/", { method: "POST", body: JSON.stringify({ name, team_id, is_active }) }),
-  getUser: (id: UUID) => http<User>(`/users/${id}`),
+    http<LegacyUser>("/users/", {
+      method: "POST",
+      body: JSON.stringify({ name, team_id, is_active }),
+    }).then< User >((u) => ({
+      user_id: u.id,
+      username: u.name,
+      team_name: "", // backend здесь не возвращает имя команды
+      is_active: u.is_active,
+    })),
+
+  // legacy: получить пользователя по id (если нужно)
+  getUser: (user_id: UUID) =>
+    http<LegacyUser>(`/users/${user_id}`).then<User>((u) => ({
+      user_id: u.id,
+      username: u.name,
+      team_name: "",
+      is_active: u.is_active,
+    })),
+
+  // OpenAPI: /users/setIsActive
+  setUserActive: (user_id: UUID, is_active: boolean) =>
+    http<SetIsActiveResponse>("/users/setIsActive", {
+      method: "POST",
+      body: JSON.stringify({ user_id, is_active }),
+    }).then((r) => r.user),
+
+  // OpenAPI: /users/getReview
+  getUserReview: (user_id: UUID) =>
+    http<GetReviewResponse>(
+      `/users/getReview?user_id=${encodeURIComponent(user_id)}`,
+    ),
 };

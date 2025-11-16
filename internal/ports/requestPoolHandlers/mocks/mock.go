@@ -2,7 +2,7 @@
 // Source: handlers.go
 
 // Package mock_requestpoolhandlers is a generated GoMock package.
-package mocks
+package mock_requestpoolhandlers
 
 import (
 	domain "avito_task/internal/domain"
@@ -51,19 +51,34 @@ func (mr *MockPRHandlerMockRecorder) Create(ctx, pr interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockPRHandler)(nil).Create), ctx, pr)
 }
 
-// Get mocks base method.
-func (m *MockPRHandler) Get(ctx context.Context, id uuid.UUID) (domain.PullRequest, error) {
+// GetPullRequestWithReviewers mocks base method.
+func (m *MockPRHandler) GetPullRequestWithReviewers(ctx context.Context, prID uuid.UUID) (domain.PullRequest, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Get", ctx, id)
+	ret := m.ctrl.Call(m, "GetPullRequestWithReviewers", ctx, prID)
 	ret0, _ := ret[0].(domain.PullRequest)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// Get indicates an expected call of Get.
-func (mr *MockPRHandlerMockRecorder) Get(ctx, id interface{}) *gomock.Call {
+// GetPullRequestWithReviewers indicates an expected call of GetPullRequestWithReviewers.
+func (mr *MockPRHandlerMockRecorder) GetPullRequestWithReviewers(ctx, prID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockPRHandler)(nil).Get), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPullRequestWithReviewers", reflect.TypeOf((*MockPRHandler)(nil).GetPullRequestWithReviewers), ctx, prID)
+}
+
+// GetWithReviewers mocks base method.
+func (m *MockPRHandler) GetWithReviewers(ctx context.Context, prID uuid.UUID) (domain.PullRequest, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetWithReviewers", ctx, prID)
+	ret0, _ := ret[0].(domain.PullRequest)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetWithReviewers indicates an expected call of GetWithReviewers.
+func (mr *MockPRHandlerMockRecorder) GetWithReviewers(ctx, prID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWithReviewers", reflect.TypeOf((*MockPRHandler)(nil).GetWithReviewers), ctx, prID)
 }
 
 // Merge mocks base method.
@@ -81,17 +96,40 @@ func (mr *MockPRHandlerMockRecorder) Merge(ctx, id interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Merge", reflect.TypeOf((*MockPRHandler)(nil).Merge), ctx, id)
 }
 
-// Update mocks base method.
-func (m *MockPRHandler) Update(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, error) {
+// MockPRReviewerLister is a mock of PRReviewerLister interface.
+type MockPRReviewerLister struct {
+	ctrl     *gomock.Controller
+	recorder *MockPRReviewerListerMockRecorder
+}
+
+// MockPRReviewerListerMockRecorder is the mock recorder for MockPRReviewerLister.
+type MockPRReviewerListerMockRecorder struct {
+	mock *MockPRReviewerLister
+}
+
+// NewMockPRReviewerLister creates a new mock instance.
+func NewMockPRReviewerLister(ctrl *gomock.Controller) *MockPRReviewerLister {
+	mock := &MockPRReviewerLister{ctrl: ctrl}
+	mock.recorder = &MockPRReviewerListerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPRReviewerLister) EXPECT() *MockPRReviewerListerMockRecorder {
+	return m.recorder
+}
+
+// ListByPR mocks base method.
+func (m *MockPRReviewerLister) ListByPR(ctx context.Context, prID uuid.UUID) ([]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Update", ctx, pr)
-	ret0, _ := ret[0].(domain.PullRequest)
+	ret := m.ctrl.Call(m, "ListByPR", ctx, prID)
+	ret0, _ := ret[0].([]string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// Update indicates an expected call of Update.
-func (mr *MockPRHandlerMockRecorder) Update(ctx, pr interface{}) *gomock.Call {
+// ListByPR indicates an expected call of ListByPR.
+func (mr *MockPRReviewerListerMockRecorder) ListByPR(ctx, prID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockPRHandler)(nil).Update), ctx, pr)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByPR", reflect.TypeOf((*MockPRReviewerLister)(nil).ListByPR), ctx, prID)
 }

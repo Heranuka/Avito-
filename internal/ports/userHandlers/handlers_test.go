@@ -1,333 +1,201 @@
-package userhandlers
+package userhandlers_test
 
 import (
 	"avito_task/internal/domain"
-	mockuser "avito_task/internal/ports/userhandlers/mocks"
-	"bytes"
-	"context"
-	"encoding/json"
+	userhandlers "avito_task/internal/ports/userHandlers"
+	mock_userhandlers "avito_task/internal/ports/userHandlers/mocks"
+	"log/slog"
+	"os"
+
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-
-	"log/slog"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
 	"github.com/google/uuid"
 )
 
-// helper: тихий логгер
-func newTestLogger() *slog.Logger {
-	var buf bytes.Buffer
-	return slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+func setupUserHandlerTest(t *testing.T) (*userhandlers.Handler, *mock_userhandlers.MockUserService, *mock_userhandlers.MockPRService, *mock_userhandlers.MockStatsService) {
+	ctrl := gomock.NewController(t)
+	userMock := mock_userhandlers.NewMockUserService(ctrl)
+	prMock := mock_userhandlers.NewMockPRService(ctrl)
+	statsMock := mock_userhandlers.NewMockStatsService(ctrl)
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil)) // Инициализация реального логера
+
+	h := userhandlers.NewHandler(logger, userMock, prMock, statsMock)
+	return h, userMock, prMock, statsMock
 }
 
-// ========== GetUser ==========
+func TestSetIsActive_Success(t *testing.T) {
+	h, userMock, _, _ := setupUserHandlerTest(t)
 
-func TestHandler_GetUser_Success(t *testing.T) {
+	userID := uuid.New()
+	reqBody := `{"user_id":"` + userID.String() + `","is_active":true}`
+
+	returnedUser := domain.User{
+		UserId:   userID.String(),
+		Username: "Alice",
+		TeamName: "devs",
+		IsActive: true,
+	}
+
+	userMock.EXPECT().
+		SetIsActive(gomock.Any(), userID, true).
+		Return(returnedUser, nil)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/users/:id", h.GetUser)
-
-	id := uuid.New()
-	expected := domain.User{ID: id, Name: "john"}
-
-	svc.
-		EXPECT().
-		Get(gomock.Any(), id).
-		Return(expected, nil).
-		Times(1)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/users/"+id.String(), nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/users/setIsActive", strings.NewReader(reqBody))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.SetIsActive(c)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
 	}
 }
 
-func TestHandler_GetUser_InvalidID(t *testing.T) {
+func TestSetIsActive_BadRequest_InvalidUUID(t *testing.T) {
+	h, _, _, _ := setupUserHandlerTest(t)
+	reqBody := `{"user_id":"invalid-uuid","is_active":true}`
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/users/:id", h.GetUser)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/users/not-uuid", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/users/setIsActive", strings.NewReader(reqBody))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.SetIsActive(c)
 
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+		t.Fatalf("Expected %d got %d", http.StatusBadRequest, w.Code)
 	}
 }
 
-func TestHandler_GetUser_InternalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+func TestGetUserReviews_Success(t *testing.T) {
+	h, _, prMock, _ := setupUserHandlerTest(t)
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/users/:id", h.GetUser)
-
-	id := uuid.New()
-
-	svc.
-		EXPECT().
-		Get(gomock.Any(), id).
-		Return(domain.User{}, assertError("boom")).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/users/"+id.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusInternalServerError, w.Body.String())
-	}
-}
-
-// ========== ListActiveUsersByTeam ==========
-
-func TestHandler_ListActiveUsersByTeam_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/teams/:id/users/active", h.ListActiveUsersByTeam)
-
-	teamID := uuid.New()
-	users := []*domain.User{
-		{ID: uuid.New(), TeamID: teamID, IsActive: true},
+	userID := uuid.New()
+	prs := []domain.PullRequestShort{
+		{PullRequestId: "pr1", PullRequestName: "PR One", AuthorId: "author1", Status: domain.PullRequestShortStatusOPEN},
 	}
 
-	svc.
-		EXPECT().
-		ListActiveByTeam(gomock.Any(), teamID).
-		Return(users, nil).
-		Times(1)
+	prMock.EXPECT().
+		ListReviewPRs(gomock.Any(), userID).
+		Return(prs, nil)
 
+	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/teams/"+teamID.String()+"/users/active", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/users/getReview?user_id="+userID.String(), nil)
 
-	r.ServeHTTP(w, req)
+	h.GetUserReviews(c)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+		t.Fatalf("Expected %d got %d", http.StatusOK, w.Code)
 	}
 }
 
-func TestHandler_ListActiveUsersByTeam_InvalidTeamID(t *testing.T) {
+func TestGetUserReviews_BadRequest_MissingUserID(t *testing.T) {
+	h, _, _, _ := setupUserHandlerTest(t)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/teams/:id/users/active", h.ListActiveUsersByTeam)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/teams/not-uuid/users/active", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/users/getReview", nil)
 
-	r.ServeHTTP(w, req)
+	h.GetUserReviews(c)
 
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+		t.Fatalf("Expected %d got %d", http.StatusBadRequest, w.Code)
 	}
 }
 
-func TestHandler_ListActiveUsersByTeam_InternalError(t *testing.T) {
+func TestGetReviewAssignmentsStats_Success(t *testing.T) {
+	h, _, _, statsMock := setupUserHandlerTest(t)
+
+	stats := []domain.ReviewAssignmentStats{
+		{UserID: "u1", AssignCount: 10},
+	}
+
+	statsMock.EXPECT().
+		GetReviewAssignmentsCountByUser(gomock.Any()).
+		Return(stats, nil)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.GET("/teams/:id/users/active", h.ListActiveUsersByTeam)
-
-	teamID := uuid.New()
-
-	svc.
-		EXPECT().
-		ListActiveByTeam(gomock.Any(), teamID).
-		Return(nil, assertError("boom")).
-		Times(1)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/teams/"+teamID.String()+"/users/active", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/stats/reviewAssignments", nil)
 
-	r.ServeHTTP(w, req)
+	h.GetReviewAssignmentsStats(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected %d got %d", http.StatusOK, w.Code)
+	}
+}
+
+func TestDeactivateTeamUsersAndReassignPRs_Success(t *testing.T) {
+	h, userMock, _, _ := setupUserHandlerTest(t)
+
+	teamName := "devs"
+
+	userMock.EXPECT().
+		DeactivateTeamUsersAndReassignPRs(gomock.Any(), teamName).
+		Return(nil)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/users/deactivateTeamUsers?team_name="+teamName, nil)
+
+	h.DeactivateTeamUsersAndReassignPRs(c)
+
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("Expected %d got %d, body: %q", http.StatusNoContent, w.Code, w.Body.String())
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("Expected empty body for 204 but got %q", w.Body.String())
+	}
+
+}
+
+func TestDeactivateTeamUsersAndReassignPRs_BadRequest_MissingTeamName(t *testing.T) {
+	h, _, _, _ := setupUserHandlerTest(t)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/users/deactivateTeamUsers", nil)
+
+	h.DeactivateTeamUsersAndReassignPRs(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected %d got %d", http.StatusBadRequest, w.Code)
+	}
+}
+
+func TestDeactivateTeamUsersAndReassignPRs_InternalError(t *testing.T) {
+	h, userMock, _, _ := setupUserHandlerTest(t)
+
+	teamName := "devs"
+
+	userMock.EXPECT().
+		DeactivateTeamUsersAndReassignPRs(gomock.Any(), teamName).
+		Return(errors.New("internal error"))
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/users/deactivateTeamUsers?team_name="+teamName, nil)
+
+	h.DeactivateTeamUsersAndReassignPRs(c)
 
 	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusInternalServerError, w.Body.String())
+		t.Fatalf("Expected %d got %d", http.StatusInternalServerError, w.Code)
 	}
 }
-
-// ========== CreateUser ==========
-
-func TestHandler_CreateUser_Success_DefaultActive(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.POST("/users", h.CreateUser)
-
-	teamID := uuid.New()
-	reqBody := map[string]any{
-		"name":    "john",
-		"team_id": teamID.String(),
-		// is_active не указали → по умолчанию true
-	}
-	bodyBytes, _ := json.Marshal(reqBody)
-
-	svc.
-		EXPECT().
-		Create(gomock.Any(), gomock.AssignableToTypeOf(domain.User{})).
-		DoAndReturn(func(_ context.Context, u domain.User) (domain.User, error) {
-			if u.Name != "john" || u.TeamID != teamID || !u.IsActive {
-				t.Fatalf("unexpected user passed to Create: %+v", u)
-			}
-			u.ID = uuid.New()
-			return u, nil
-		}).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/users", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusCreated, w.Body.String())
-	}
-	if loc := w.Header().Get("Location"); loc == "" {
-		t.Fatalf("expected Location header, got empty")
-	}
-}
-
-func TestHandler_CreateUser_InvalidTeamID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.POST("/users", h.CreateUser)
-
-	body := []byte(`{"name":"john","team_id":"not-uuid"}`)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_CreateUser_BadJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.POST("/users", h.CreateUser)
-
-	body := []byte(`{"name":123,"team_id":"` + uuid.New().String() + `"}`)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_CreateUser_ServiceError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	svc := mockuser.NewMockUserHandler(ctrl)
-	h := NewHandler(newTestLogger(), svc)
-
-	r := gin.New()
-	r.POST("/users", h.CreateUser)
-
-	teamID := uuid.New()
-	body := []byte(`{"name":"john","team_id":"` + teamID.String() + `"}`)
-
-	svc.
-		EXPECT().
-		Create(gomock.Any(), gomock.AssignableToTypeOf(domain.User{})).
-		Return(domain.User{}, assertError("invalid")).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-// helper‑ошибка
-type testError string
-
-func (e testError) Error() string { return string(e) }
-
-func assertError(msg string) error { return testError(msg) }

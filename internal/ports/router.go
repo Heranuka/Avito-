@@ -6,19 +6,18 @@ import (
 	requestpoolreview "avito_task/internal/ports/requestPoolReview"
 	teamhandlers "avito_task/internal/ports/teamHandlers"
 	userhandlers "avito_task/internal/ports/userHandlers"
-	"avito_task/internal/service"
+	poolRequestServ "avito_task/internal/service/poolRequest"
+	poolRequestReviewServ "avito_task/internal/service/poolRequestReviewer"
+	teamServ "avito_task/internal/service/team"
+	userServ "avito_task/internal/service/user"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	swaggerFiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
 type Server struct {
@@ -27,11 +26,11 @@ type Server struct {
 	cfg    config.Config
 }
 
-func NewServer(logger *slog.Logger, cfg *config.Config, userService *service.UserService, teamService *service.TeamService, prService *service.PRService, prReviewService *service.PRReviewerService) *Server {
-	userHandler := userhandlers.NewHandler(logger, userService)
+func NewServer(logger *slog.Logger, cfg *config.Config, userService *userServ.UserService, teamService *teamServ.TeamService, prService *poolRequestServ.PRService, prReviewService *poolRequestReviewServ.PRReviewerService) *Server {
+	userHandler := userhandlers.NewHandler(logger, userService, userService, userService)
 	teamHandler := teamhandlers.NewHandler(logger, teamService, userService)
 	prHandler := requestpoolhandlers.NewHandler(logger, prService)
-	prReviewHandler := requestpoolreview.NewHandler(logger, prReviewService)
+	prReviewHandler := requestpoolreview.NewHandler(logger, prReviewService, prReviewService, prReviewService)
 	srv := InitRouter(logger, userHandler, teamHandler, prHandler, prReviewHandler)
 	return &Server{
 		logger: logger,
@@ -40,124 +39,47 @@ func NewServer(logger *slog.Logger, cfg *config.Config, userService *service.Use
 	}
 }
 
-func distPath() string {
-	// путь к файлу текущего пакета
-	_, thisFile, _, _ := runtime.Caller(0)
-	// если этот код в пакете main рядом с /pr-dashboard/dist относительно проекта — скорректируй
-	// например, репозиторий:
-	//   backend/
-	//   pr-dashboard/dist/
-	// и файл находится в backend/internal/http/router.go
-	// тогда:
-	return filepath.Join(filepath.Dir(thisFile), "../../pr-dashboard/dist")
-}
-
-/*
-func InitRouter(
-	logger *slog.Logger,
+func InitRouter(logger *slog.Logger,
 	userHandler *userhandlers.Handler,
 	teamHandler *teamhandlers.Handler,
 	rpHandler *requestpoolhandlers.Handler,
-	prReviewHandler *requestpoolreview.Handler,
-) *gin.Engine {
-	r := gin.Default()
+	prReviewHandler *requestpoolreview.Handler) *gin.Engine {
 
-	// middleware до маршрутов
-	r.Use(gin.Logger())
-	r.Use(gin.Recovery())
-
-	// CORS не обязателен, т.к. UI и API на 8080; при желании оставь:
-	// cfg := cors.DefaultConfig()
-	// cfg.AllowOrigins = []string{"http://localhost:8080"}
-	// cfg.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
-	// cfg.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization"}
-	// cfg.AllowCredentials = true
-	// r.Use(cors.New(cfg))
-
-	// пути к Vite build
-	var distDir = "/app/dist"
-	r.Static("/assets", filepath.Join(distDir, "assets"))
-	r.GET("/", func(c *gin.Context) { c.File(filepath.Join(distDir, "index.html")) })
-	r.NoRoute(func(c *gin.Context) { c.File(filepath.Join(distDir, "index.html")) })
-	docsURL := ginSwagger.URL("http://localhost:8080/swagger/doc.json")
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, docsURL))
-
-	// API группы
-	pr := r.Group("/prs")
-	{
-		pr.POST("/", rpHandler.Create)
-		pr.GET("/:id", rpHandler.Get)
-		pr.PUT("/:id", rpHandler.Update)
-		pr.POST("/:id/merge", rpHandler.Merge)
-
-		pr.GET("/:id/reviewers", prReviewHandler.ListReviewers)
-		pr.GET("/:id/reviewers/count", prReviewHandler.CountReviewers)
-		pr.POST("/:id/reviewers", prReviewHandler.AddReviewer)
-		pr.DELETE("/:id/reviewers/:reviewer_id", prReviewHandler.RemoveReviewer)
-	}
-
-	team := r.Group("/teams")
-	{
-		team.POST("/", teamHandler.CreateTeam)
-		team.GET("/:id", teamHandler.GetTeam)
-		team.GET("/by-name", teamHandler.GetTeamByName)
-		team.GET("/:id/users/active", teamHandler.ListActiveUsersByTeam)
-	}
-
-	user := r.Group("/users")
-	{
-		user.POST("/", userHandler.CreateUser)
-		user.GET("/:id", userHandler.GetUser)
-	}
-
-	return r
-}
-*/
-
-func InitRouter(
-	logger *slog.Logger,
-	userHandler *userhandlers.Handler,
-	teamHandler *teamhandlers.Handler,
-	rpHandler *requestpoolhandlers.Handler,
-	prReviewHandler *requestpoolreview.Handler,
-) *gin.Engine {
 	r := gin.Default()
 
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 
-	distDir := "/app/dist"
-	r.Static("/assets", filepath.Join(distDir, "assets"))
-	r.GET("/", func(c *gin.Context) { c.File(filepath.Join(distDir, "index.html")) })
-	r.NoRoute(func(c *gin.Context) { c.File(filepath.Join(distDir, "index.html")) })
-
-	docsURL := ginSwagger.URL("http://localhost:8080/swagger/doc.json")
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, docsURL))
+	// Static and swagger omitted...
 
 	team := r.Group("/team")
 	{
-		// POST /team/add
 		team.POST("/add", teamHandler.CreateTeam)
-		// GET /team/get?team_name=...
-		team.GET("/get", teamHandler.GetTeamByName)
+		team.GET("/get", teamHandler.GetTeamByName) // expects ?team_name query param
 	}
 
 	users := r.Group("/users")
 	{
-		// POST /users/setIsActive
+		users.GET("/stats", userHandler.GetReviewAssignmentsStats)
+		users.POST("/deactivateTeamUsersAndReassignPRs", userHandler.DeactivateTeamUsersAndReassignPRs)
 		users.POST("/setIsActive", userHandler.SetIsActive)
-		// GET /users/getReview?user_id=...
-		users.GET("/getReview", userHandler.GetUserReviews)
+		users.GET("/getReview", userHandler.GetUserReviews) // expects ?user_id query param
 	}
 
 	pr := r.Group("/pullRequest")
 	{
-		// POST /pullRequest/create
 		pr.POST("/create", rpHandler.Create)
-		// POST /pullRequest/merge
 		pr.POST("/merge", rpHandler.Merge)
-		// POST /pullRequest/reassign
-		pr.POST("/reassign", prReviewHandler.ReassignReviewer)
+		pr.POST("/reassign", prReviewHandler.ReassignReviewer) // body with pull_request_id and old_user_id
+	}
+
+	// Для requestpoolreview добавьте маршруты, если нужны, например:
+	reviewers := r.Group("/reviewers")
+	{
+		reviewers.GET("/:id", prReviewHandler.ListReviewers) // GET /reviewers/{id} - path param id
+		reviewers.GET("/:id/count", prReviewHandler.CountReviewers)
+		reviewers.POST("/:id/add", prReviewHandler.AddReviewer)                    // POST /reviewers/{id}/add
+		reviewers.POST("/:id/remove/:reviewer_id", prReviewHandler.RemoveReviewer) // POST /reviewers/{id}/remove/{reviewer_id}
 	}
 
 	return r

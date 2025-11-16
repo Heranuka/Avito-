@@ -1,4 +1,4 @@
-package postgres
+package txmanager
 
 import (
 	"context"
@@ -16,12 +16,13 @@ func NewTxManager(pool *pgxpool.Pool) *TxManager {
 	return &TxManager{pool: pool}
 }
 
+// WithinTx начинает транзакцию, прокидывает её в контекст и выполняет fn.
+// Коммитит или откатывает транзакцию в зависимости от результата fn.
 func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	tx, err := m.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
 	}
-	// Прокинуть tx в контекст, чтобы репозитории могли его использовать.
 	ctx = WithTx(ctx, tx)
 
 	if err := fn(ctx); err != nil {
@@ -35,6 +36,7 @@ func (m *TxManager) WithinTx(ctx context.Context, fn func(ctx context.Context) e
 	return nil
 }
 
+// txKey — тип-контейнер для контекстного ключа
 type txKey struct{}
 
 func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
@@ -50,14 +52,14 @@ func TxFromCtx(ctx context.Context) (pgx.Tx, bool) {
 	return tx, ok
 }
 
-// Querier — общий интерфейс для pgx.Tx и pgxpool.Pool.
+// Querier — общий интерфейс для работы с tx и пулом
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Q выбирает tx из контекста, если он есть, иначе возвращает пул.
+// Q возвращает транзакцию из контекста, если есть, иначе пул.
 func Q(pool *pgxpool.Pool, ctx context.Context) Querier {
 	if tx, ok := TxFromCtx(ctx); ok {
 		return tx

@@ -1,7 +1,21 @@
 package userhandlers
 
-type createUserRequest struct {
-	Name     string `json:"name" binding:"required"`
-	TeamID   string `json:"team_id" binding:"required"`
-	IsActive *bool  `json:"is_active,omitempty"`
+import "github.com/gin-gonic/gin"
+
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type errorResponse struct {
+	Error errorBody `json:"error"`
+}
+
+func writeError(c *gin.Context, status int, code, msg string) {
+	c.JSON(status, errorResponse{
+		Error: errorBody{
+			Code:    code,
+			Message: msg,
+		},
+	})
 }

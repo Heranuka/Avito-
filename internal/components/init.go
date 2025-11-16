@@ -56,24 +56,22 @@ func InitComponents(ctx context.Context, wg *sync.WaitGroup, cfg *config.Config,
 	log.Info("init: working directory",
 		slog.String("cwd", cwd),
 	)
+	services := service.NewServices(
+		storage.PRs,   // prRepo poolrequest.PRRepo
+		storage.Asg,   // prReviewerLister poolrequestreviewer.PRReviewerLister
+		storage.Asg,   // prReviewerModifier poolrequestreviewer.PRReviewerModifier
+		storage.Asg,   // prReviewerReassigner poolrequestreviewer.PRReviewerReassigner
+		storage.PRs,   // prReviewerRepo poolrequestreviewer.PRRepo
+		storage.Users, // prReviewerUserRepo poolrequestreviewer.UserRepo
+		storage.Users, // userRepoB userservice.PRRepository
+		storage.Teams, // teamRepo teamservice.TeamRepo
+		storage.Users, // userStatsRepo userservice.StatsRepository
+		storage.Users, // userRepository userservice.UserRepository
+		storage.Asg,   // poolrequestPRReviewerRepo poolrequest.PRReviewerRepo
+		storage.Pool,  // pgPool *pgxpool.Pool
+	)
 
-	tx := postgres.NewTxManager(storage.Pool)
-	log.Info("init: tx manager ok")
-
-	prSvc := service.NewPRService(storage.PRs, storage.Asg, storage.Users, tx)
-	log.Info("init: pr service ok")
-
-	prrSvc := service.NewPRReviewerService(storage.Asg, storage.PRs, storage.Users, tx)
-	log.Info("init: pr reviewer service ok")
-
-	teamSvc := service.NewTeamService(storage.Teams)
-	log.Info("init: team service ok")
-
-	userSvc := service.NewUserService(storage.Users)
-	log.Info("init: user service ok")
-
-	services := service.NewService(*prSvc, *prrSvc, *teamSvc, *userSvc)
-	httpServer := ports.NewServer(log.With(slog.String("component", "http")), cfg, &services.UserService, &services.TeamService, &services.PrService, &services.PrReviewerService)
+	httpServer := ports.NewServer(log.With(slog.String("component", "http")), cfg, services.UserService, services.TeamService, services.PRService, services.PRReviewerService)
 	log.Info("init: http server ok",
 		slog.Duration("total_latency", time.Since(start)),
 	)

@@ -2,7 +2,7 @@
 // Source: handlers.go
 
 // Package mock_userhandlers is a generated GoMock package.
-package mocks
+package mock_userhandlers
 
 import (
 	domain "avito_task/internal/domain"
@@ -13,46 +13,45 @@ import (
 	uuid "github.com/google/uuid"
 )
 
-// MockUserHandler is a mock of UserHandler interface.
-type MockUserHandler struct {
+// MockUserService is a mock of UserService interface.
+type MockUserService struct {
 	ctrl     *gomock.Controller
-	recorder *MockUserHandlerMockRecorder
+	recorder *MockUserServiceMockRecorder
 }
 
-// MockUserHandlerMockRecorder is the mock recorder for MockUserHandler.
-type MockUserHandlerMockRecorder struct {
-	mock *MockUserHandler
+// MockUserServiceMockRecorder is the mock recorder for MockUserService.
+type MockUserServiceMockRecorder struct {
+	mock *MockUserService
 }
 
-// NewMockUserHandler creates a new mock instance.
-func NewMockUserHandler(ctrl *gomock.Controller) *MockUserHandler {
-	mock := &MockUserHandler{ctrl: ctrl}
-	mock.recorder = &MockUserHandlerMockRecorder{mock}
+// NewMockUserService creates a new mock instance.
+func NewMockUserService(ctrl *gomock.Controller) *MockUserService {
+	mock := &MockUserService{ctrl: ctrl}
+	mock.recorder = &MockUserServiceMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockUserHandler) EXPECT() *MockUserHandlerMockRecorder {
+func (m *MockUserService) EXPECT() *MockUserServiceMockRecorder {
 	return m.recorder
 }
 
-// Create mocks base method.
-func (m *MockUserHandler) Create(ctx context.Context, u domain.User) (domain.User, error) {
+// DeactivateTeamUsersAndReassignPRs mocks base method.
+func (m *MockUserService) DeactivateTeamUsersAndReassignPRs(ctx context.Context, teamName string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Create", ctx, u)
-	ret0, _ := ret[0].(domain.User)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret := m.ctrl.Call(m, "DeactivateTeamUsersAndReassignPRs", ctx, teamName)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// Create indicates an expected call of Create.
-func (mr *MockUserHandlerMockRecorder) Create(ctx, u interface{}) *gomock.Call {
+// DeactivateTeamUsersAndReassignPRs indicates an expected call of DeactivateTeamUsersAndReassignPRs.
+func (mr *MockUserServiceMockRecorder) DeactivateTeamUsersAndReassignPRs(ctx, teamName interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockUserHandler)(nil).Create), ctx, u)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeactivateTeamUsersAndReassignPRs", reflect.TypeOf((*MockUserService)(nil).DeactivateTeamUsersAndReassignPRs), ctx, teamName)
 }
 
 // Get mocks base method.
-func (m *MockUserHandler) Get(ctx context.Context, id uuid.UUID) (domain.User, error) {
+func (m *MockUserService) Get(ctx context.Context, id uuid.UUID) (domain.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, id)
 	ret0, _ := ret[0].(domain.User)
@@ -61,22 +60,113 @@ func (m *MockUserHandler) Get(ctx context.Context, id uuid.UUID) (domain.User, e
 }
 
 // Get indicates an expected call of Get.
-func (mr *MockUserHandlerMockRecorder) Get(ctx, id interface{}) *gomock.Call {
+func (mr *MockUserServiceMockRecorder) Get(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockUserHandler)(nil).Get), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockUserService)(nil).Get), ctx, id)
 }
 
 // ListActiveByTeam mocks base method.
-func (m *MockUserHandler) ListActiveByTeam(ctx context.Context, teamID uuid.UUID) ([]*domain.User, error) {
+func (m *MockUserService) ListActiveByTeam(ctx context.Context, teamID string) ([]domain.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListActiveByTeam", ctx, teamID)
-	ret0, _ := ret[0].([]*domain.User)
+	ret0, _ := ret[0].([]domain.User)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListActiveByTeam indicates an expected call of ListActiveByTeam.
-func (mr *MockUserHandlerMockRecorder) ListActiveByTeam(ctx, teamID interface{}) *gomock.Call {
+func (mr *MockUserServiceMockRecorder) ListActiveByTeam(ctx, teamID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListActiveByTeam", reflect.TypeOf((*MockUserHandler)(nil).ListActiveByTeam), ctx, teamID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListActiveByTeam", reflect.TypeOf((*MockUserService)(nil).ListActiveByTeam), ctx, teamID)
+}
+
+// SetIsActive mocks base method.
+func (m *MockUserService) SetIsActive(ctx context.Context, id uuid.UUID, active bool) (domain.User, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetIsActive", ctx, id, active)
+	ret0, _ := ret[0].(domain.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SetIsActive indicates an expected call of SetIsActive.
+func (mr *MockUserServiceMockRecorder) SetIsActive(ctx, id, active interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetIsActive", reflect.TypeOf((*MockUserService)(nil).SetIsActive), ctx, id, active)
+}
+
+// MockPRService is a mock of PRService interface.
+type MockPRService struct {
+	ctrl     *gomock.Controller
+	recorder *MockPRServiceMockRecorder
+}
+
+// MockPRServiceMockRecorder is the mock recorder for MockPRService.
+type MockPRServiceMockRecorder struct {
+	mock *MockPRService
+}
+
+// NewMockPRService creates a new mock instance.
+func NewMockPRService(ctrl *gomock.Controller) *MockPRService {
+	mock := &MockPRService{ctrl: ctrl}
+	mock.recorder = &MockPRServiceMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPRService) EXPECT() *MockPRServiceMockRecorder {
+	return m.recorder
+}
+
+// ListReviewPRs mocks base method.
+func (m *MockPRService) ListReviewPRs(ctx context.Context, userID uuid.UUID) ([]domain.PullRequestShort, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListReviewPRs", ctx, userID)
+	ret0, _ := ret[0].([]domain.PullRequestShort)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListReviewPRs indicates an expected call of ListReviewPRs.
+func (mr *MockPRServiceMockRecorder) ListReviewPRs(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListReviewPRs", reflect.TypeOf((*MockPRService)(nil).ListReviewPRs), ctx, userID)
+}
+
+// MockStatsService is a mock of StatsService interface.
+type MockStatsService struct {
+	ctrl     *gomock.Controller
+	recorder *MockStatsServiceMockRecorder
+}
+
+// MockStatsServiceMockRecorder is the mock recorder for MockStatsService.
+type MockStatsServiceMockRecorder struct {
+	mock *MockStatsService
+}
+
+// NewMockStatsService creates a new mock instance.
+func NewMockStatsService(ctrl *gomock.Controller) *MockStatsService {
+	mock := &MockStatsService{ctrl: ctrl}
+	mock.recorder = &MockStatsServiceMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockStatsService) EXPECT() *MockStatsServiceMockRecorder {
+	return m.recorder
+}
+
+// GetReviewAssignmentsCountByUser mocks base method.
+func (m *MockStatsService) GetReviewAssignmentsCountByUser(ctx context.Context) ([]domain.ReviewAssignmentStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetReviewAssignmentsCountByUser", ctx)
+	ret0, _ := ret[0].([]domain.ReviewAssignmentStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetReviewAssignmentsCountByUser indicates an expected call of GetReviewAssignmentsCountByUser.
+func (mr *MockStatsServiceMockRecorder) GetReviewAssignmentsCountByUser(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReviewAssignmentsCountByUser", reflect.TypeOf((*MockStatsService)(nil).GetReviewAssignmentsCountByUser), ctx)
 }

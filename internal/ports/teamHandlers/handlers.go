@@ -11,18 +11,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 //go:generate mockgen -source=handlers.go -destination=mocks/mock.go
 type TeamHandler interface {
-	Get(ctx context.Context, id uuid.UUID) (domain.Team, error)
 	GetByName(ctx context.Context, name string) (domain.Team, error)
 	Create(ctx context.Context, t domain.Team) (domain.Team, error)
 }
 
 type UserHandler interface {
-	ListActiveByTeam(ctx context.Context, teamID uuid.UUID) ([]*domain.User, error)
+	ListActiveByTeam(ctx context.Context, teamID string) ([]domain.User, error)
 }
 
 type Handler struct {
@@ -39,163 +37,86 @@ func NewHandler(logger *slog.Logger, teamHandler TeamHandler, userHandler UserHa
 	}
 }
 
-func (h *Handler) GetTeam(c *gin.Context) {
-	start := time.Now()
-	h.logger.Info("GetTeam: request received",
-		slog.String("method", c.Request.Method),
-		slog.String("path", c.FullPath()),
-		slog.String("id_param", c.Param("id")),
-	)
-
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		h.logger.Warn("GetTeam: invalid team id",
-			slog.String("id_param", c.Param("id")),
-			slog.Any("error", err),
-			slog.Int("status", http.StatusBadRequest),
-			slog.Duration("latency", time.Since(start)),
-		)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid team id"})
-		return
-	}
-
-	out, err := h.teamHandler.Get(c.Request.Context(), id)
-	if err != nil {
-		switch {
-		case errors.Is(err, e.ErrNotFound):
-			h.logger.Warn("GetTeam: not found",
-				slog.String("team_id", id.String()),
-				slog.Int("status", http.StatusNotFound),
-				slog.Duration("latency", time.Since(start)),
-			)
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		default:
-			h.logger.Error("GetTeam: internal error",
-				slog.String("team_id", id.String()),
-				slog.Any("error", err),
-				slog.Int("status", http.StatusInternalServerError),
-				slog.Duration("latency", time.Since(start)),
-			)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
-		}
-		return
-	}
-
-	h.logger.Info("GetTeam: success",
-		slog.String("team_id", out.ID.String()),
-		slog.Int("status", http.StatusOK),
-		slog.Duration("latency", time.Since(start)),
-	)
-	c.JSON(http.StatusOK, out)
-}
+// ---------- /team/get?team_name=... ----------
 
 func (h *Handler) GetTeamByName(c *gin.Context) {
 	start := time.Now()
+	teamName := c.Query("team_name")
+
 	h.logger.Info("GetTeamByName: request received",
 		slog.String("method", c.Request.Method),
 		slog.String("path", c.FullPath()),
-		slog.String("name_query", c.Query("name")),
+		slog.String("team_name_query", teamName),
 	)
 
-	name := c.Query("name")
-	if name == "" {
-		h.logger.Warn("GetTeamByName: missing name",
+	if strings.TrimSpace(teamName) == "" {
+		h.logger.Warn("GetTeamByName: missing team_name",
 			slog.Int("status", http.StatusBadRequest),
 			slog.Duration("latency", time.Since(start)),
 		)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		writeError(c, http.StatusBadRequest, "NOT_FOUND", "team_name is required")
 		return
 	}
 
-	out, err := h.teamHandler.GetByName(c.Request.Context(), name)
+	team, err := h.teamHandler.GetByName(c.Request.Context(), teamName)
 	if err != nil {
 		switch {
 		case errors.Is(err, e.ErrNotFound):
 			h.logger.Warn("GetTeamByName: not found",
-				slog.String("name", name),
+				slog.String("team_name", teamName),
 				slog.Int("status", http.StatusNotFound),
 				slog.Duration("latency", time.Since(start)),
 			)
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			writeError(c, http.StatusNotFound, "NOT_FOUND", "team not found")
 		default:
 			h.logger.Error("GetTeamByName: internal error",
-				slog.String("name", name),
+				slog.String("team_name", teamName),
 				slog.Any("error", err),
 				slog.Int("status", http.StatusInternalServerError),
 				slog.Duration("latency", time.Since(start)),
 			)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			writeError(c, http.StatusInternalServerError, "NOT_FOUND", "internal error")
 		}
 		return
+	}
+
+	users, err := h.userHandler.ListActiveByTeam(c.Request.Context(), team.TeamName)
+	if err != nil && !errors.Is(err, e.ErrNotFound) {
+		h.logger.Error("GetTeamByName: list members failed",
+			slog.String("team_id", team.TeamName),
+			slog.Any("error", err),
+			slog.Int("status", http.StatusInternalServerError),
+			slog.Duration("latency", time.Since(start)),
+		)
+		writeError(c, http.StatusInternalServerError, "NOT_FOUND", "internal error")
+		return
+	}
+
+	members := make([]domain.TeamMember, 0, len(users))
+	for _, u := range users {
+		members = append(members, domain.TeamMember{
+			UserId:   u.UserId,
+			Username: u.Username,
+			IsActive: u.IsActive,
+		})
+	}
+
+	resp := domain.Team{
+		TeamName: team.TeamName,
+		Members:  team.Members,
 	}
 
 	h.logger.Info("GetTeamByName: success",
-		slog.String("team_id", out.ID.String()),
-		slog.String("name", out.Name),
+		slog.String("team_id", team.TeamName),
+		slog.String("team_name", team.TeamName),
+		slog.Int("members", len(members)),
 		slog.Int("status", http.StatusOK),
 		slog.Duration("latency", time.Since(start)),
 	)
-	c.JSON(http.StatusOK, out)
+	c.JSON(http.StatusOK, resp)
 }
 
-func (h *Handler) ListActiveUsersByTeam(c *gin.Context) {
-	start := time.Now()
-	h.logger.Info("ListActiveUsersByTeam: request received",
-		slog.String("method", c.Request.Method),
-		slog.String("path", c.FullPath()),
-		slog.String("id_param", c.Param("id")),
-	)
-
-	teamID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		h.logger.Warn("ListActiveUsersByTeam: invalid team id",
-			slog.String("id_param", c.Param("id")),
-			slog.Any("error", err),
-			slog.Int("status", http.StatusBadRequest),
-			slog.Duration("latency", time.Since(start)),
-		)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid team id"})
-		return
-	}
-
-	users, err := h.userHandler.ListActiveByTeam(c.Request.Context(), teamID)
-	if err != nil {
-		switch {
-		case errors.Is(err, e.ErrNotFound):
-			h.logger.Warn("ListActiveUsersByTeam: team/users not found",
-				slog.String("team_id", teamID.String()),
-				slog.Int("status", http.StatusNotFound),
-				slog.Duration("latency", time.Since(start)),
-			)
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		case errors.Is(err, e.ErrInvalid):
-			h.logger.Warn("ListActiveUsersByTeam: invalid request",
-				slog.String("team_id", teamID.String()),
-				slog.Any("error", err),
-				slog.Int("status", http.StatusBadRequest),
-				slog.Duration("latency", time.Since(start)),
-			)
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		default:
-			h.logger.Error("ListActiveUsersByTeam: internal error",
-				slog.String("team_id", teamID.String()),
-				slog.Any("error", err),
-				slog.Int("status", http.StatusInternalServerError),
-				slog.Duration("latency", time.Since(start)),
-			)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
-		}
-		return
-	}
-
-	h.logger.Info("ListActiveUsersByTeam: success",
-		slog.String("team_id", teamID.String()),
-		slog.Int("users_count", len(users)),
-		slog.Int("status", http.StatusOK),
-		slog.Duration("latency", time.Since(start)),
-	)
-	c.JSON(http.StatusOK, users)
-}
+// ---------- /team/add ----------
 
 func (h *Handler) CreateTeam(c *gin.Context) {
 	start := time.Now()
@@ -204,64 +125,90 @@ func (h *Handler) CreateTeam(c *gin.Context) {
 		slog.String("path", c.FullPath()),
 	)
 
-	var req createTeamRequest
+	var req struct {
+		TeamName string `json:"team_name"`
+		Members  []struct {
+			UserID   string `json:"user_id"`
+			Username string `json:"username"`
+			IsActive bool   `json:"is_active"`
+		} `json:"members"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		h.logger.Warn("CreateTeam: bad request",
 			slog.Any("error", err),
 			slog.Int("status", http.StatusBadRequest),
 			slog.Duration("latency", time.Since(start)),
 		)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, "TEAM_EXISTS", err.Error())
 		return
 	}
 
-	name := strings.TrimSpace(req.Name)
+	name := strings.TrimSpace(req.TeamName)
 	if name == "" {
-		h.logger.Warn("CreateTeam: empty name",
+		h.logger.Warn("CreateTeam: empty team_name",
 			slog.Int("status", http.StatusBadRequest),
 			slog.Duration("latency", time.Since(start)),
 		)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		writeError(c, http.StatusBadRequest, "TEAM_EXISTS", "team_name is required")
 		return
 	}
 
-	team, err := h.teamHandler.Create(c.Request.Context(), domain.Team{Name: name})
+	membersDomain := make([]domain.TeamMember, len(req.Members))
+	for i, m := range req.Members {
+		membersDomain[i] = domain.TeamMember{
+			UserId:   m.UserID,
+			Username: m.Username,
+			IsActive: m.IsActive,
+		}
+	}
+
+	teamDomain := domain.Team{
+		TeamName: name,
+		Members:  membersDomain,
+	}
+
+	team, err := h.teamHandler.Create(c.Request.Context(), teamDomain)
 	if err != nil {
 		switch {
 		case errors.Is(err, e.ErrInvalid):
 			h.logger.Warn("CreateTeam: invalid",
-				slog.String("name", name),
+				slog.String("team_name", name),
 				slog.Any("error", err),
 				slog.Int("status", http.StatusBadRequest),
 				slog.Duration("latency", time.Since(start)),
 			)
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			writeError(c, http.StatusBadRequest, "TEAM_EXISTS", err.Error())
 		case errors.Is(err, e.ErrConflict):
 			h.logger.Warn("CreateTeam: conflict",
-				slog.String("name", name),
+				slog.String("team_name", name),
 				slog.Any("error", err),
-				slog.Int("status", http.StatusConflict),
+				slog.Int("status", http.StatusBadRequest),
 				slog.Duration("latency", time.Since(start)),
 			)
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			writeError(c, http.StatusBadRequest, "TEAM_EXISTS", "team_name already exists")
 		default:
 			h.logger.Error("CreateTeam: internal error",
-				slog.String("name", name),
+				slog.String("team_name", name),
 				slog.Any("error", err),
 				slog.Int("status", http.StatusInternalServerError),
 				slog.Duration("latency", time.Since(start)),
 			)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			writeError(c, http.StatusInternalServerError, "TEAM_EXISTS", "internal error")
 		}
 		return
 	}
 
+	resp := domain.Team{
+		TeamName: team.TeamName,
+		Members:  team.Members,
+	}
+
 	h.logger.Info("CreateTeam: success",
-		slog.String("team_id", team.ID.String()),
-		slog.String("name", team.Name),
+		slog.String("team_id", team.TeamName),
+		slog.String("team_name", team.TeamName),
+		slog.Int("members", len(team.Members)),
 		slog.Int("status", http.StatusCreated),
 		slog.Duration("latency", time.Since(start)),
 	)
-	c.Header("Location", "/teams/"+team.ID.String())
-	c.JSON(http.StatusCreated, team)
-} //
+	c.JSON(http.StatusCreated, resp)
+}

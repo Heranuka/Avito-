@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"avito_task/internal/config"
+	txmanager "avito_task/internal/service/txManager"
 	"avito_task/pkg/e"
 	"context"
 	"errors"
@@ -17,6 +18,7 @@ type Postgres struct {
 	Teams *TeamStorage
 	PRs   *PRStorage
 	Asg   *PRReviewerStorage
+	Tx    *txmanager.TxManager
 }
 
 func NewPostgres(ctx context.Context, cfg *config.Config) (*Postgres, error) {
@@ -41,16 +43,17 @@ func NewPostgres(ctx context.Context, cfg *config.Config) (*Postgres, error) {
 	}
 
 	return &Postgres{
-		Users: &UserStorage{pool: pool},
-		Teams: &TeamStorage{pool: pool},
-		PRs:   &PRStorage{pool: pool},
-		Asg:   &PRReviewerStorage{pool: pool},
+		Users: NewUserStorage(pool),
+		Teams: NewTeamStorage(pool),
+		PRs:   NewPRStorage(pool),
+		Asg:   NewPRReviewerStorage(pool),
 		Pool:  pool,
 	}, nil
 }
 
-func (db *Postgres) Close() {
-	db.Pool.Close()
+func (p *Postgres) Close() error {
+	p.Pool.Close()
+	return nil
 }
 
 func mapPgErr(err error) error {

@@ -2,7 +2,7 @@
 // Source: handlers.go
 
 // Package mock_requestpoolreview is a generated GoMock package.
-package mocks
+package mock_requestpoolreview
 
 import (
 	domain "avito_task/internal/domain"
@@ -13,45 +13,31 @@ import (
 	uuid "github.com/google/uuid"
 )
 
-// MockPRReviewerHandler is a mock of PRReviewerHandler interface.
-type MockPRReviewerHandler struct {
+// MockPRReviewerLister is a mock of PRReviewerLister interface.
+type MockPRReviewerLister struct {
 	ctrl     *gomock.Controller
-	recorder *MockPRReviewerHandlerMockRecorder
+	recorder *MockPRReviewerListerMockRecorder
 }
 
-// MockPRReviewerHandlerMockRecorder is the mock recorder for MockPRReviewerHandler.
-type MockPRReviewerHandlerMockRecorder struct {
-	mock *MockPRReviewerHandler
+// MockPRReviewerListerMockRecorder is the mock recorder for MockPRReviewerLister.
+type MockPRReviewerListerMockRecorder struct {
+	mock *MockPRReviewerLister
 }
 
-// NewMockPRReviewerHandler creates a new mock instance.
-func NewMockPRReviewerHandler(ctrl *gomock.Controller) *MockPRReviewerHandler {
-	mock := &MockPRReviewerHandler{ctrl: ctrl}
-	mock.recorder = &MockPRReviewerHandlerMockRecorder{mock}
+// NewMockPRReviewerLister creates a new mock instance.
+func NewMockPRReviewerLister(ctrl *gomock.Controller) *MockPRReviewerLister {
+	mock := &MockPRReviewerLister{ctrl: ctrl}
+	mock.recorder = &MockPRReviewerListerMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockPRReviewerHandler) EXPECT() *MockPRReviewerHandlerMockRecorder {
+func (m *MockPRReviewerLister) EXPECT() *MockPRReviewerListerMockRecorder {
 	return m.recorder
 }
 
-// Add mocks base method.
-func (m *MockPRReviewerHandler) Add(ctx context.Context, prID, reviewerID uuid.UUID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Add", ctx, prID, reviewerID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Add indicates an expected call of Add.
-func (mr *MockPRReviewerHandlerMockRecorder) Add(ctx, prID, reviewerID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Add", reflect.TypeOf((*MockPRReviewerHandler)(nil).Add), ctx, prID, reviewerID)
-}
-
 // CountByPR mocks base method.
-func (m *MockPRReviewerHandler) CountByPR(ctx context.Context, prID uuid.UUID) (int, error) {
+func (m *MockPRReviewerLister) CountByPR(ctx context.Context, prID uuid.UUID) (int, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CountByPR", ctx, prID)
 	ret0, _ := ret[0].(int)
@@ -60,28 +46,65 @@ func (m *MockPRReviewerHandler) CountByPR(ctx context.Context, prID uuid.UUID) (
 }
 
 // CountByPR indicates an expected call of CountByPR.
-func (mr *MockPRReviewerHandlerMockRecorder) CountByPR(ctx, prID interface{}) *gomock.Call {
+func (mr *MockPRReviewerListerMockRecorder) CountByPR(ctx, prID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByPR", reflect.TypeOf((*MockPRReviewerHandler)(nil).CountByPR), ctx, prID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByPR", reflect.TypeOf((*MockPRReviewerLister)(nil).CountByPR), ctx, prID)
 }
 
 // ListByPR mocks base method.
-func (m *MockPRReviewerHandler) ListByPR(ctx context.Context, prID uuid.UUID) ([]*domain.PRReviewer, error) {
+func (m *MockPRReviewerLister) ListByPR(ctx context.Context, prID uuid.UUID) ([]string, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListByPR", ctx, prID)
-	ret0, _ := ret[0].([]*domain.PRReviewer)
+	ret0, _ := ret[0].([]string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListByPR indicates an expected call of ListByPR.
-func (mr *MockPRReviewerHandlerMockRecorder) ListByPR(ctx, prID interface{}) *gomock.Call {
+func (mr *MockPRReviewerListerMockRecorder) ListByPR(ctx, prID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByPR", reflect.TypeOf((*MockPRReviewerHandler)(nil).ListByPR), ctx, prID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByPR", reflect.TypeOf((*MockPRReviewerLister)(nil).ListByPR), ctx, prID)
+}
+
+// MockPRReviewerModifier is a mock of PRReviewerModifier interface.
+type MockPRReviewerModifier struct {
+	ctrl     *gomock.Controller
+	recorder *MockPRReviewerModifierMockRecorder
+}
+
+// MockPRReviewerModifierMockRecorder is the mock recorder for MockPRReviewerModifier.
+type MockPRReviewerModifierMockRecorder struct {
+	mock *MockPRReviewerModifier
+}
+
+// NewMockPRReviewerModifier creates a new mock instance.
+func NewMockPRReviewerModifier(ctrl *gomock.Controller) *MockPRReviewerModifier {
+	mock := &MockPRReviewerModifier{ctrl: ctrl}
+	mock.recorder = &MockPRReviewerModifierMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPRReviewerModifier) EXPECT() *MockPRReviewerModifierMockRecorder {
+	return m.recorder
+}
+
+// Add mocks base method.
+func (m *MockPRReviewerModifier) Add(ctx context.Context, prID, reviewerID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Add", ctx, prID, reviewerID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Add indicates an expected call of Add.
+func (mr *MockPRReviewerModifierMockRecorder) Add(ctx, prID, reviewerID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Add", reflect.TypeOf((*MockPRReviewerModifier)(nil).Add), ctx, prID, reviewerID)
 }
 
 // Remove mocks base method.
-func (m *MockPRReviewerHandler) Remove(ctx context.Context, prID, reviewerID uuid.UUID) error {
+func (m *MockPRReviewerModifier) Remove(ctx context.Context, prID, reviewerID uuid.UUID) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Remove", ctx, prID, reviewerID)
 	ret0, _ := ret[0].(error)
@@ -89,7 +112,46 @@ func (m *MockPRReviewerHandler) Remove(ctx context.Context, prID, reviewerID uui
 }
 
 // Remove indicates an expected call of Remove.
-func (mr *MockPRReviewerHandlerMockRecorder) Remove(ctx, prID, reviewerID interface{}) *gomock.Call {
+func (mr *MockPRReviewerModifierMockRecorder) Remove(ctx, prID, reviewerID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Remove", reflect.TypeOf((*MockPRReviewerHandler)(nil).Remove), ctx, prID, reviewerID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Remove", reflect.TypeOf((*MockPRReviewerModifier)(nil).Remove), ctx, prID, reviewerID)
+}
+
+// MockPRReviewerReassigner is a mock of PRReviewerReassigner interface.
+type MockPRReviewerReassigner struct {
+	ctrl     *gomock.Controller
+	recorder *MockPRReviewerReassignerMockRecorder
+}
+
+// MockPRReviewerReassignerMockRecorder is the mock recorder for MockPRReviewerReassigner.
+type MockPRReviewerReassignerMockRecorder struct {
+	mock *MockPRReviewerReassigner
+}
+
+// NewMockPRReviewerReassigner creates a new mock instance.
+func NewMockPRReviewerReassigner(ctrl *gomock.Controller) *MockPRReviewerReassigner {
+	mock := &MockPRReviewerReassigner{ctrl: ctrl}
+	mock.recorder = &MockPRReviewerReassignerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPRReviewerReassigner) EXPECT() *MockPRReviewerReassignerMockRecorder {
+	return m.recorder
+}
+
+// Reassign mocks base method.
+func (m *MockPRReviewerReassigner) Reassign(ctx context.Context, prID, oldUserID uuid.UUID) (domain.PullRequest, uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reassign", ctx, prID, oldUserID)
+	ret0, _ := ret[0].(domain.PullRequest)
+	ret1, _ := ret[1].(uuid.UUID)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// Reassign indicates an expected call of Reassign.
+func (mr *MockPRReviewerReassignerMockRecorder) Reassign(ctx, prID, oldUserID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reassign", reflect.TypeOf((*MockPRReviewerReassigner)(nil).Reassign), ctx, prID, oldUserID)
 }

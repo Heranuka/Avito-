@@ -2,7 +2,7 @@
 // Source: handlers.go
 
 // Package mock_teamhandlers is a generated GoMock package.
-package mocks
+package mock_teamhandlers
 
 import (
 	domain "avito_task/internal/domain"
@@ -10,7 +10,6 @@ import (
 	reflect "reflect"
 
 	gomock "github.com/golang/mock/gomock"
-	uuid "github.com/google/uuid"
 )
 
 // MockTeamHandler is a mock of TeamHandler interface.
@@ -49,21 +48,6 @@ func (m *MockTeamHandler) Create(ctx context.Context, t domain.Team) (domain.Tea
 func (mr *MockTeamHandlerMockRecorder) Create(ctx, t interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockTeamHandler)(nil).Create), ctx, t)
-}
-
-// Get mocks base method.
-func (m *MockTeamHandler) Get(ctx context.Context, id uuid.UUID) (domain.Team, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Get", ctx, id)
-	ret0, _ := ret[0].(domain.Team)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// Get indicates an expected call of Get.
-func (mr *MockTeamHandlerMockRecorder) Get(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockTeamHandler)(nil).Get), ctx, id)
 }
 
 // GetByName mocks base method.
@@ -105,10 +89,10 @@ func (m *MockUserHandler) EXPECT() *MockUserHandlerMockRecorder {
 }
 
 // ListActiveByTeam mocks base method.
-func (m *MockUserHandler) ListActiveByTeam(ctx context.Context, teamID uuid.UUID) ([]*domain.User, error) {
+func (m *MockUserHandler) ListActiveByTeam(ctx context.Context, teamID string) ([]domain.User, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListActiveByTeam", ctx, teamID)
-	ret0, _ := ret[0].([]*domain.User)
+	ret0, _ := ret[0].([]domain.User)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

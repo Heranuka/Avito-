@@ -20,3 +20,9 @@ dockerRun:
 	docker build -t app . && docker compose up -d
 dockerClear:
 	docker compose down -v && docker rmi app
+test-e2e: test-db-up
+	@echo "Waiting for test database to be ready..."
+	@sleep 3
+	@echo "Running E2E tests..."
+	TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5433/test_db?sslmode=disable" \
+		go test -v -race -count=1 -tags=e2e ./test/e2e/...

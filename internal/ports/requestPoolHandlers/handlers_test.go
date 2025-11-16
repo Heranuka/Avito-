@@ -1,400 +1,378 @@
-package requestpoolhandlers
+package requestpoolhandlers_test
 
 import (
 	"avito_task/internal/domain"
-	mockhandlers "avito_task/internal/ports/requestpoolhandlers/mocks"
+	requestpoolhandlers "avito_task/internal/ports/requestPoolHandlers"
+	mock_requestpoolhandlers "avito_task/internal/ports/requestpoolhandlers/mocks"
+
 	"avito_task/pkg/e"
-	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-
-	"log/slog"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
 	"github.com/google/uuid"
 )
 
-// небольшой helper для логгера
-func newTestLogger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(bytes.NewBuffer(nil), &slog.HandlerOptions{Level: slog.LevelDebug}))
+func setupTest(t *testing.T) (*requestpoolhandlers.Handler, *mock_requestpoolhandlers.MockPRHandler, *slog.Logger) {
+	ctrl := gomock.NewController(t)
+	mockPRHandler := mock_requestpoolhandlers.NewMockPRHandler(ctrl)
+	logger := slog.New(slog.NewTextHandler(new(testWriter), nil))
+	handler := requestpoolhandlers.NewHandler(logger, mockPRHandler)
+	return handler, mockPRHandler, logger
 }
 
-// ========== Create ==========
+type testWriter struct{}
+
+func (w *testWriter) Write(p []byte) (n int, err error) {
+	return len(p), nil
+}
 
 func TestHandler_Create_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+	h, mockPR, _ := setupTest(t)
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs", h.Create)
-
+	prID := uuid.New()
 	authorID := uuid.New()
 
-	reqBody := map[string]any{
-		"title":     "test PR",
-		"author_id": authorID.String(),
+	reqBody := domain.PostPullRequestCreateJSONRequestBody{
+		PullRequestId:   prID.String(),
+		AuthorId:        authorID.String(),
+		PullRequestName: "test pr",
 	}
-	bodyBytes, _ := json.Marshal(reqBody)
+	reqJSON, _ := json.Marshal(reqBody)
 
-	// ожидание на сервис
-	mockSvc.
-		EXPECT().
+	expectedPR := domain.PullRequest{
+		PullRequestId:     prID.String(),
+		PullRequestName:   "test pr",
+		AuthorId:          authorID.String(),
+		AssignedReviewers: []string{},
+		Status:            domain.PullRequestStatusOPEN,
+		CreatedAt:         ptrTime(time.Now()),
+	}
+
+	mockPR.EXPECT().
 		Create(gomock.Any(), gomock.AssignableToTypeOf(domain.PullRequest{})).
-		Return(domain.PullRequest{
-			ID:       uuid.New(),
-			Title:    "test PR",
-			AuthorID: authorID,
-		}, nil).
-		Times(1)
+		Return(expectedPR, nil)
 
+	// Setup Gin context
+	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/create", strings.NewReader(string(reqJSON)))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.Create(c)
 
 	if w.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusCreated, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusCreated, w.Code)
+	}
+
+	var resp domain.PullRequest
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal("Failed to decode response body:", err)
+	}
+	if resp.PullRequestId != expectedPR.PullRequestId {
+		t.Errorf("Expected prID %s, got %s", expectedPR.PullRequestId, resp.PullRequestId)
 	}
 }
 
-func TestHandler_Create_InvalidAuthorID(t *testing.T) {
+func TestHandler_Create_BadRequest_InvalidJSON(t *testing.T) {
+	h, _, _ := setupTest(t)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs", h.Create)
-
-	body := []byte(`{"title":"test","author_id":"not-a-uuid"}`)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/create", strings.NewReader(`{invalid json}`))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.Create(c)
 
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
 	}
 }
 
-func TestHandler_Create_NotFoundFromService(t *testing.T) {
+func TestHandler_Create_BadRequest_InvalidUUID(t *testing.T) {
+	h, _, _ := setupTest(t)
+	// Incorrect pull_request_id
+	reqJSON := `{
+        "pull_request_id": "not-a-uuid",
+        "author_id": "6fdd3bf7-e583-4f38-b9e5-2a5df566d2cf",
+        "pull_request_name": "test"
+    }`
+
 	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/create", strings.NewReader(reqJSON))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	h.Create(c)
 
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+	}
+}
 
-	r := gin.New()
-	r.POST("/prs", h.Create)
+func TestHandler_Create_ServiceErrors(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
 
+	prID := uuid.New()
 	authorID := uuid.New()
-	reqBody := map[string]any{
-		"title":     "test PR",
-		"author_id": authorID.String(),
+
+	cases := []struct {
+		err          error
+		expectedCode int
+		expectedMsg  string
+	}{
+		{e.ErrInvalid, http.StatusBadRequest, "PR_EXISTS"},
+		{e.ErrNotFound, http.StatusNotFound, "NOT_FOUND"},
+		{e.ErrConflict, http.StatusConflict, "PR_EXISTS"},
+		{errors.New("some internal error"), http.StatusInternalServerError, "PR_EXISTS"},
 	}
-	bodyBytes, _ := json.Marshal(reqBody)
 
-	mockSvc.
-		EXPECT().
-		Create(gomock.Any(), gomock.AssignableToTypeOf(domain.PullRequest{})).
-		Return(domain.PullRequest{}, e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
-
-// ========== Get ==========
-
-func TestHandler_Get_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id", h.Get)
-
-	id := uuid.New()
-	expected := domain.PullRequest{ID: id, Title: "test"}
-
-	mockSvc.
-		EXPECT().
-		Get(gomock.Any(), id).
-		Return(expected, nil).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+id.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
-	}
-}
-
-func TestHandler_Get_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id", h.Get)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/not-uuid", nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_Get_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.GET("/prs/:id", h.Get)
-
-	id := uuid.New()
-
-	mockSvc.
-		EXPECT().
-		Get(gomock.Any(), id).
-		Return(domain.PullRequest{}, e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodGet, "/prs/"+id.String(), nil)
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
-
-// ========== Update ==========
-
-func TestHandler_Update_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.PUT("/prs/:id", h.Update)
-
-	id := uuid.New()
-	title := "updated"
-	body := map[string]any{
-		"title": title,
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	// ожидаем, что сервис получит PullRequest с этим ID и тайтлом
-	mockSvc.
-		EXPECT().
-		Update(gomock.Any(), gomock.AssignableToTypeOf(domain.PullRequest{})).
-		DoAndReturn(func(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, error) {
-			if pr.ID != id || pr.Title != title {
-				t.Fatalf("unexpected PR passed to Update: %+v", pr)
+	for _, tc := range cases {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			reqBody := domain.PostPullRequestCreateJSONRequestBody{
+				PullRequestId:   prID.String(),
+				AuthorId:        authorID.String(),
+				PullRequestName: "test pr",
 			}
-			return pr, nil
-		}).
-		Times(1)
+			reqJSON, _ := json.Marshal(reqBody)
 
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPut, "/prs/"+id.String(), bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
+			mockPR.EXPECT().
+				Create(gomock.Any(), gomock.AssignableToTypeOf(domain.PullRequest{})).
+				Return(domain.PullRequest{}, tc.err)
 
-	r.ServeHTTP(w, req)
+			gin.SetMode(gin.TestMode)
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/create", strings.NewReader(string(reqJSON)))
+			c.Request.Header.Set("Content-Type", "application/json")
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+			h.Create(c)
+
+			if w.Code != tc.expectedCode {
+				t.Fatalf("Expected status %d, got %d", tc.expectedCode, w.Code)
+			}
+		})
 	}
 }
-
-func TestHandler_Update_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.PUT("/prs/:id", h.Update)
-
-	body := []byte(`{"title":"x"}`)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPut, "/prs/not-uuid", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
-	}
-}
-
-func TestHandler_Update_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.PUT("/prs/:id", h.Update)
-
-	id := uuid.New()
-	body := []byte(`{"title":"x"}`)
-
-	mockSvc.
-		EXPECT().
-		Update(gomock.Any(), gomock.AssignableToTypeOf(domain.PullRequest{})).
-		Return(domain.PullRequest{}, e.ErrNotFound).
-		Times(1)
-
-	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPut, "/prs/"+id.String(), bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
-	}
-}
-
-// ========== Merge ==========
 
 func TestHandler_Merge_Success(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
+
+	prID := uuid.New()
+
+	reqBody := domain.PostPullRequestMergeJSONRequestBody{
+		PullRequestId: prID.String(),
+	}
+	reqJSON, _ := json.Marshal(reqBody)
+
+	expectedPR := domain.PullRequest{
+		PullRequestId: prID.String(),
+		Status:        domain.PullRequestStatusMERGED,
+		MergedAt:      ptrTime(time.Now()),
+	}
+
+	mockPR.EXPECT().
+		Merge(gomock.Any(), prID).
+		Return(expectedPR, nil)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/merge", h.Merge)
-
-	id := uuid.New()
-	pr := domain.PullRequest{ID: id, Status: "MERGED"}
-
-	mockSvc.
-		EXPECT().
-		Merge(gomock.Any(), id).
-		Return(pr, nil).
-		Times(1)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+id.String()+"/merge", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/merge", strings.NewReader(string(reqJSON)))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.Merge(c)
 
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusOK, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
+	}
+
+	var resp domain.PullRequest
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal("Failed to decode response body:", err)
+	}
+	if resp.PullRequestId != expectedPR.PullRequestId {
+		t.Errorf("Expected prID %s, got %s", expectedPR.PullRequestId, resp.PullRequestId)
+	}
+	if resp.Status != domain.PullRequestStatusMERGED {
+		t.Errorf("Expected status MERGED, got %s", resp.Status)
 	}
 }
 
-func TestHandler_Merge_InvalidID(t *testing.T) {
+func TestHandler_Merge_BadRequest_InvalidUUID(t *testing.T) {
+	h, _, _ := setupTest(t)
+
+	reqJSON := `{"pull_request_id": "not-a-uuid"}`
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/merge", h.Merge)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/not-uuid/merge", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/merge", strings.NewReader(reqJSON))
+	c.Request.Header.Set("Content-Type", "application/json")
 
-	r.ServeHTTP(w, req)
+	h.Merge(c)
 
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
 	}
 }
 
-func TestHandler_Merge_NotFound(t *testing.T) {
+func TestHandler_Merge_ServiceErrors(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
+
+	prID := uuid.New()
+
+	cases := []struct {
+		err          error
+		expectedCode int
+		expectedMsg  string
+	}{
+		{e.ErrInvalid, http.StatusBadRequest, "PR_MERGED"},
+		{e.ErrNotFound, http.StatusNotFound, "NOT_FOUND"},
+		{e.ErrConflict, http.StatusConflict, "PR_MERGED"},
+		{errors.New("some internal error"), http.StatusInternalServerError, "PR_MERGED"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			reqBody := domain.PostPullRequestMergeJSONRequestBody{
+				PullRequestId: prID.String(),
+			}
+			reqJSON, _ := json.Marshal(reqBody)
+
+			mockPR.EXPECT().
+				Merge(gomock.Any(), prID).
+				Return(domain.PullRequest{}, tc.err)
+
+			gin.SetMode(gin.TestMode)
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/pullRequest/merge", strings.NewReader(string(reqJSON)))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			h.Merge(c)
+
+			if w.Code != tc.expectedCode {
+				t.Fatalf("Expected status %d, got %d", tc.expectedCode, w.Code)
+			}
+		})
+	}
+}
+
+func TestHandler_GetWithReviewers_Success(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
+	prID := uuid.New()
+
+	expectedPR := domain.PullRequest{
+		PullRequestId:     prID.String(),
+		Status:            domain.PullRequestStatusOPEN,
+		AssignedReviewers: []string{"user1", "user2"},
+	}
+
+	mockPR.EXPECT().
+		GetPullRequestWithReviewers(gomock.Any(), prID).
+		Return(expectedPR, nil)
+
 	gin.SetMode(gin.TestMode)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSvc := mockhandlers.NewMockPRHandler(ctrl)
-	h := NewHandler(newTestLogger(), mockSvc)
-
-	r := gin.New()
-	r.POST("/prs/:id/merge", h.Merge)
-
-	id := uuid.New()
-
-	mockSvc.
-		EXPECT().
-		Merge(gomock.Any(), id).
-		Return(domain.PullRequest{}, e.ErrNotFound).
-		Times(1)
-
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequest(http.MethodPost, "/prs/"+id.String()+"/merge", nil)
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/pullRequest/get?pull_request_id="+prID.String(), nil)
 
-	r.ServeHTTP(w, req)
+	h.GetWithReviewers(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected status %d, got %d", http.StatusOK, w.Code)
+	}
+
+	var resp domain.PullRequest
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal("Failed to decode response body:", err)
+	}
+	if resp.PullRequestId != expectedPR.PullRequestId {
+		t.Errorf("Expected prID %s, got %s", expectedPR.PullRequestId, resp.PullRequestId)
+	}
+}
+
+func TestHandler_GetWithReviewers_BadRequest_MissingParam(t *testing.T) {
+	h, _, _ := setupTest(t)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/pullRequest/get", nil)
+
+	h.GetWithReviewers(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+	}
+}
+
+func TestHandler_GetWithReviewers_BadRequest_InvalidUUID(t *testing.T) {
+	h, _, _ := setupTest(t)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/pullRequest/get?pull_request_id=invalid-uuid", nil)
+
+	h.GetWithReviewers(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
+	}
+}
+
+func TestHandler_GetWithReviewers_NotFound(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
+	prID := uuid.New()
+
+	mockPR.EXPECT().
+		GetPullRequestWithReviewers(gomock.Any(), prID).
+		Return(domain.PullRequest{}, e.ErrNotFound)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/pullRequest/get?pull_request_id="+prID.String(), nil)
+
+	h.GetWithReviewers(c)
 
 	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusNotFound, w.Body.String())
+		t.Fatalf("Expected status %d, got %d", http.StatusNotFound, w.Code)
 	}
+}
+
+func TestHandler_GetWithReviewers_InternalError(t *testing.T) {
+	h, mockPR, _ := setupTest(t)
+	prID := uuid.New()
+
+	mockPR.EXPECT().
+		GetPullRequestWithReviewers(gomock.Any(), prID).
+		Return(domain.PullRequest{}, errors.New("internal error"))
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/pullRequest/get?pull_request_id="+prID.String(), nil)
+
+	h.GetWithReviewers(c)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("Expected status %d, got %d", http.StatusInternalServerError, w.Code)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time {
+	return &t
 }

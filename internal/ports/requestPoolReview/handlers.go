@@ -14,22 +14,35 @@ import (
 )
 
 //go:generate mockgen -source=handlers.go -destination=mocks/mock.go
-type PRReviewerHandler interface {
-	ListByPR(ctx context.Context, prID uuid.UUID) ([]*domain.PRReviewer, error)
+type PRReviewerLister interface {
+	ListByPR(ctx context.Context, prID uuid.UUID) ([]string, error)
 	CountByPR(ctx context.Context, prID uuid.UUID) (int, error)
+}
+
+type PRReviewerModifier interface {
 	Add(ctx context.Context, prID uuid.UUID, reviewerID uuid.UUID) error
 	Remove(ctx context.Context, prID uuid.UUID, reviewerID uuid.UUID) error
 }
 
-type Handler struct {
-	logger            *slog.Logger
-	prReviewerHandler PRReviewerHandler
+type PRReviewerReassigner interface {
+	Reassign(ctx context.Context, prID uuid.UUID, oldUserID uuid.UUID) (domain.PullRequest, uuid.UUID, error)
 }
 
-func NewHandler(logger *slog.Logger, prReviewerHandler PRReviewerHandler) *Handler {
+type Handler struct {
+	logger               *slog.Logger
+	prReviewerLister     PRReviewerLister
+	prReviewerModifier   PRReviewerModifier
+	prReviewerReassigner PRReviewerReassigner
+}
+
+func NewHandler(logger *slog.Logger, prReviewerLister PRReviewerLister,
+	prReviewerModifier PRReviewerModifier,
+	prReviewerReassigner PRReviewerReassigner) *Handler {
 	return &Handler{
-		logger:            logger,
-		prReviewerHandler: prReviewerHandler,
+		logger:               logger,
+		prReviewerLister:     prReviewerLister,
+		prReviewerModifier:   prReviewerModifier,
+		prReviewerReassigner: prReviewerReassigner,
 	}
 }
 
@@ -53,7 +66,7 @@ func (h *Handler) ListReviewers(c *gin.Context) {
 		return
 	}
 
-	items, err := h.prReviewerHandler.ListByPR(c.Request.Context(), prID)
+	items, err := h.prReviewerLister.ListByPR(c.Request.Context(), prID)
 	if err != nil {
 		switch {
 		case errors.Is(err, e.ErrNotFound):
@@ -104,7 +117,7 @@ func (h *Handler) CountReviewers(c *gin.Context) {
 		return
 	}
 
-	cnt, err := h.prReviewerHandler.CountByPR(c.Request.Context(), prID)
+	cnt, err := h.prReviewerLister.CountByPR(c.Request.Context(), prID)
 	if err != nil {
 		switch {
 		case errors.Is(err, e.ErrNotFound):
@@ -155,7 +168,9 @@ func (h *Handler) AddReviewer(c *gin.Context) {
 		return
 	}
 
-	var req addReviewerRequest
+	var req struct {
+		ReviewerID string `json:"reviewer_id"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		h.logger.Warn("AddReviewer: bad request",
 			slog.Any("error", err),
@@ -178,7 +193,7 @@ func (h *Handler) AddReviewer(c *gin.Context) {
 		return
 	}
 
-	if err := h.prReviewerHandler.Add(c.Request.Context(), prID, reviewerID); err != nil {
+	if err := h.prReviewerModifier.Add(c.Request.Context(), prID, reviewerID); err != nil {
 		switch {
 		case errors.Is(err, e.ErrInvalid):
 			h.logger.Warn("AddReviewer: invalid",
@@ -261,7 +276,7 @@ func (h *Handler) RemoveReviewer(c *gin.Context) {
 		return
 	}
 
-	if err := h.prReviewerHandler.Remove(c.Request.Context(), prID, reviewerID); err != nil {
+	if err := h.prReviewerModifier.Remove(c.Request.Context(), prID, reviewerID); err != nil {
 		switch {
 		case errors.Is(err, e.ErrInvalid):
 			h.logger.Warn("RemoveReviewer: invalid",
@@ -309,4 +324,121 @@ func (h *Handler) RemoveReviewer(c *gin.Context) {
 		slog.Duration("latency", time.Since(start)),
 	)
 	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) ReassignReviewer(c *gin.Context) {
+	start := time.Now()
+	h.logger.Info("ReassignReviewer: request received",
+		slog.String("method", c.Request.Method),
+		slog.String("path", c.FullPath()),
+	)
+
+	var req domain.PostPullRequestReassignJSONRequestBody
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.logger.Warn("ReassignReviewer: bad request",
+			slog.Any("error", err),
+			slog.Int("status", http.StatusBadRequest),
+			slog.Duration("latency", time.Since(start)),
+		)
+		writeError(c, http.StatusBadRequest, "NOT_ASSIGNED", err.Error())
+		return
+	}
+
+	prID, err := uuid.Parse(req.PullRequestId)
+	if err != nil {
+		h.logger.Warn("ReassignReviewer: invalid pull_request_id",
+			slog.String("pull_request_id", req.PullRequestId),
+			slog.Any("error", err),
+			slog.Int("status", http.StatusBadRequest),
+			slog.Duration("latency", time.Since(start)),
+		)
+		writeError(c, http.StatusBadRequest, "NOT_ASSIGNED", "invalid pull_request_id")
+		return
+	}
+
+	oldUserID, err := uuid.Parse(req.OldUserId)
+	if err != nil {
+		h.logger.Warn("ReassignReviewer: invalid old_user_id",
+			slog.String("old_user_id", req.OldUserId),
+			slog.Any("error", err),
+			slog.Int("status", http.StatusBadRequest),
+			slog.Duration("latency", time.Since(start)),
+		)
+		writeError(c, http.StatusBadRequest, "NOT_ASSIGNED", "invalid old_user_id")
+		return
+	}
+
+	pr, replacedBy, err := h.prReviewerReassigner.Reassign(c.Request.Context(), prID, oldUserID)
+	if err != nil {
+		switch {
+		case errors.Is(err, e.ErrNotFound):
+			h.logger.Warn("ReassignReviewer: not found",
+				slog.String("pr_id", prID.String()),
+				slog.String("old_user_id", oldUserID.String()),
+				slog.Int("status", http.StatusNotFound),
+				slog.Duration("latency", time.Since(start)),
+			)
+			writeError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+		case errors.Is(err, e.ErrConflict):
+			h.logger.Warn("ReassignReviewer: conflict",
+				slog.String("pr_id", prID.String()),
+				slog.String("old_user_id", oldUserID.String()),
+				slog.Any("error", err),
+				slog.Int("status", http.StatusConflict),
+				slog.Duration("latency", time.Since(start)),
+			)
+			writeError(c, http.StatusConflict, "NO_CANDIDATE", err.Error())
+		case errors.Is(err, e.ErrInvalid):
+			h.logger.Warn("ReassignReviewer: invalid",
+				slog.String("pr_id", prID.String()),
+				slog.String("old_user_id", oldUserID.String()),
+				slog.Any("error", err),
+				slog.Int("status", http.StatusBadRequest),
+				slog.Duration("latency", time.Since(start)),
+			)
+			writeError(c, http.StatusBadRequest, "NOT_ASSIGNED", err.Error())
+		default:
+			h.logger.Error("ReassignReviewer: internal error",
+				slog.String("pr_id", prID.String()),
+				slog.String("old_user_id", oldUserID.String()),
+				slog.Any("error", err),
+				slog.Int("status", http.StatusInternalServerError),
+				slog.Duration("latency", time.Since(start)),
+			)
+			writeError(c, http.StatusInternalServerError, "PR_MERGED", "internal error")
+		}
+		return
+	}
+
+	h.logger.Info("ReassignReviewer: success",
+		slog.String("pr_id", prID.String()),
+		slog.String("old_user_id", oldUserID.String()),
+		slog.String("replaced_by", replacedBy.String()),
+		slog.Int("status", http.StatusOK),
+		slog.Duration("latency", time.Since(start)),
+	)
+
+	resp := struct {
+		PR         domain.PullRequest `json:"pr"`
+		ReplacedBy string             `json:"replaced_by"`
+	}{
+		PR:         pr,
+		ReplacedBy: replacedBy.String(),
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) ListByPR(c *gin.Context) {
+	prIDStr := c.Query("pull_request_id")
+	prID, err := uuid.Parse(prIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pull_request_id"})
+		return
+	}
+	reviewers, err := h.prReviewerLister.ListByPR(c.Request.Context(), prID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	c.JSON(http.StatusOK, reviewers)
 }
